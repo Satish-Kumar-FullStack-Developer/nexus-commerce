@@ -8,13 +8,19 @@ const router = express.Router();
 
 // Validation schemas
 const processPaymentSchema = Joi.object({
-  orderId: Joi.string().uuid().required(),
+  orderId: Joi.string()
+    .pattern(/^[0-9a-fA-F]{24}$/)
+    .required()
+    .messages({
+      'string.pattern.base': 'orderId must be a valid MongoDB ObjectId',
+    }),
   amount: Joi.number().positive().required(),
   currency: Joi.string().default('USD'),
   paymentMethod: Joi.string()
-    .valid('credit_card', 'debit_card', 'wallet')
-    .required(),
-  cardToken: Joi.string().required(), // In production, use Stripe/PayPal tokens
+    .valid('credit_card', 'debit_card', 'wallet', 'upi', 'net_banking')
+    .default('credit_card'),
+  cardToken: Joi.string().default('mock-token-' + Date.now()), // Default token for testing
+  transactionId: Joi.string(),
 });
 
 const refundSchema = Joi.object({
