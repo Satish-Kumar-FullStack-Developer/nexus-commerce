@@ -8,18 +8,35 @@ export class PaymentController {
    */
   async processPayment(req, res, next) {
     try {
+      // Check if user is authenticated
+      if (!req.user || !req.user.id) {
+        return res.status(401).json({
+          success: false,
+          code: 'UNAUTHORIZED',
+          message: 'User authentication required',
+        });
+      }
+
+      logger.info('Processing payment with data:', { userId: req.user.id, ...req.validatedData });
+      
       const payment = await paymentService.processPayment({
         userId: req.user.id,
         ...req.validatedData,
       });
 
+      if (!payment) {
+        throw new Error('Payment service returned undefined/null result');
+      }
+
+      logger.info('Payment processed successfully:', payment._id);
+      
       res.status(201).json({
         success: true,
         message: 'Payment processed',
         data: payment,
       });
     } catch (error) {
-      logger.error('Process payment error:', error.message);
+      logger.error('Process payment error:', error.message, error.stack);
       next(new ApiError(error.message, 400, 'PAYMENT_PROCESSING_FAILED'));
     }
   }

@@ -10,57 +10,91 @@ export class PaymentService {
    * @returns {Object} - Payment object
    */
   async processPayment(paymentData) {
-    const payment = await Payment.create({
-      orderId: paymentData.orderId,
-      userId: paymentData.userId,
-      amount: paymentData.amount,
-      currency: paymentData.currency || 'USD',
-      paymentMethod: paymentData.paymentMethod,
-      cardToken: paymentData.cardToken, // In production, never store this
-    });
+    try {
+      logger.info('PaymentService.processPayment called with:', { 
+        orderId: paymentData.orderId,
+        userId: paymentData.userId,
+        amount: paymentData.amount,
+        paymentMethod: paymentData.paymentMethod,
+      });
 
-    // Simulate payment processing
-    const isSuccessful = Math.random() > 0.1; // 90% success rate for demo
-
-    if (isSuccessful) {
-      const updated = await Payment.updateStatus(payment._id, PAYMENT_STATUS.SUCCESS);
-
-      // Publish payment success event
-      try {
-        await publishEvent('payments', 'payment.success', {
-          paymentId: updated._id,
-          orderId: updated.orderId,
-          userId: updated.userId,
-          amount: updated.amount,
-          timestamp: new Date(),
-        });
-      } catch (error) {
-        logger.warn('Failed to publish payment.success event:', error.message);
-        // Add to DLQ for retry
-        await this.addToDeadLetterQueue(updated);
+      if (!paymentData.orderId || !paymentData.userId || !paymentData.amount) {
+        throw new Error(`Missing required payment data: orderId=${paymentData.orderId}, userId=${paymentData.userId}, amount=${paymentData.amount}`);
       }
 
-      logger.info(`Payment processed successfully: ${payment._id}`);
-      return updated;
-    } else {
-      const updated = await Payment.updateStatus(payment._id, PAYMENT_STATUS.FAILED);
+      const payment = await Payment.create({
+        orderId: paymentData.orderId,
+        userId: paymentData.userId,
+        amount: paymentData.amount,
+        currency: paymentData.currency || 'USD',
+        paymentMethod: paymentData.paymentMethod || 'credit_card',
+        cardToken: paymentData.cardToken, // In production, never store this
+      });
 
-      // Publish payment failed event
-      try {
-        await publishEvent('payments', 'payment.failed', {
-          paymentId: updated._id,
-          orderId: updated.orderId,
-          userId: updated.userId,
-          reason: 'Payment gateway declined',
-          timestamp: new Date(),
-        });
-      } catch (error) {
-        logger.warn('Failed to publish payment.failed event:', error.message);
-        await this.addToDeadLetterQueue(updated);
+      if (!payment) {
+        throw new Error('Payment.create() returned undefined or null');
       }
 
-      logger.info(`Payment failed: ${payment._id}`);
-      return updated;
+      if (!payment._id) {
+        throw new Error(`Payment created but missing _id. Payment object: ${JSON.stringify(payment)}`);
+      }
+
+      logger.info(`Payment created with ID: ${payment._id}`);
+
+      // Simulate payment processing
+      const isSuccessful = Math.random() > 0.1; // 90% success rate for demo
+
+      if (isSuccessful) {
+        const updated = await Payment.updateStatus(payment._id, PAYMENT_STATUS.SUCCESS);
+
+        if (!updated) {
+          throw new Error('Payment.updateStatus() returned undefined after SUCCESS status update');
+        }
+
+        // Publish payment success event
+        try {
+          await publishEvent('payments', 'payment.success', {
+            paymentId: updated._id,
+            orderId: updated.orderId,
+            userId: updated.userId,
+            amount: updated.amount,
+            timestamp: new Date(),
+          });
+        } catch (error) {
+          logger.warn('Failed to publish payment.success event:', error.message);
+          // Add to DLQ for retry
+          await this.addToDeadLetterQueue(updated);
+        }
+
+        logger.info(`Payment processed successfully: ${payment._id}`);
+        return updated;
+      } else {
+        const updated = await Payment.updateStatus(payment._id, PAYMENT_STATUS.FAILED);
+
+        if (!updated) {
+          throw new Error('Payment.updateStatus() returned undefined after FAILED status update');
+        }
+
+        // Publish payment failed event
+        try {
+          await publishEvent('payments', 'payment.failed', {
+            paymentId: updated._id,
+            orderId: updated.orderId,
+            userId: updated.userId,
+            reason: 'Payment gateway declined',
+            timestamp: new Date(),
+          });
+        } catch (error) {
+          logger.warn('Failed to publish payment.failed event:', error.message);
+          await this.addToDeadLetterQueue(updated);
+        }
+
+        logger.info(`Payment failed: ${payment._id}`);
+        return updated;
+      }
+    } catch (error) {
+      logger.error('PaymentService.processPayment error:', error.message, error.stack);
+      throw error;
     }
   }
 
